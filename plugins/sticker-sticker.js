@@ -6,21 +6,29 @@ import { proto } from '../lib/simple.js'
 import { addExif } from '../lib/sticker.js'
 
 const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg'
-const AUDIO_LIMIT = 10
-const VIDEO_LIMIT = 10
-const WEBP_LIMIT = 1024 * 1024
+const MAX_SECONDS = 20
+const WEBP_LIMIT = 980 * 1024 
 const SCRATCH_DIR = path.join(process.cwd(), 'tmp', 'stca')
 const OPUS_MIME = 'audio/ogg; codecs=opus'
 const WEBP_MIME = 'image/webp'
-const PAD_FILTER = 'scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000'
+
 const OPUS_ARGS = [
   '-vn',
   '-map_metadata', '-1',
+  '-af', 'aresample=async=1:first_pts=0',
   '-c:a', 'libopus',
-  '-b:a', '64k',
+  '-b:a', '48k',
+  '-vbr', 'on',
   '-ar', '48000',
   '-ac', '1',
   '-f', 'ogg'
+]
+
+const WEBP_PROFILES = [
+  { size: 512, fps: 10, quality: 48 },
+  { size: 384, fps: 9, quality: 38 },
+  { size: 320, fps: 8, quality: 30 },
+  { size: 256, fps: 7, quality: 25 }
 ]
 
 function varint(value) {
@@ -38,7 +46,7 @@ function lengthDelimited(id, payload) {
   return Uint8Array.from([...varint((id << 3) | 2), ...varint(payload.length), ...payload])
 }
 
-function transcode(source, recipe, extension, timeout = 30000) {
+function transcode(source, recipe, extension, timeout = 60000) {
   fs.mkdirSync(SCRATCH_DIR, { recursive: true })
   const tag = randomUUID()
   const inFile = path.join(SCRATCH_DIR, `${tag}.src`)
@@ -56,7 +64,6 @@ function transcode(source, recipe, extension, timeout = 30000) {
 
     let log = ''
     let settled = false
-    let guard
 
     const settle = (error, output) => {
       if (settled) return
@@ -69,7 +76,7 @@ function transcode(source, recipe, extension, timeout = 30000) {
       else resolve(output)
     }
 
-    guard = setTimeout(() => {
+    const guard = setTimeout(() => {
       try { worker.kill('SIGKILL') } catch {}
     }, timeout)
 
@@ -90,12 +97,12 @@ function transcode(source, recipe, extension, timeout = 30000) {
   })
 }
 
-function motionRecipe(quality, fps) {
+function motionRecipe({ size, fps, quality }) {
+  const padFilter = `scale=${size}:${size}:force_original_aspect_ratio=decrease,pad=${size}:${size}:(ow-iw)/2:(oh-ih)/2:color=0x00000000`
   return [
-    '-t', String(VIDEO_LIMIT),
-    '-fs', '0.7M',
+    '-t', String(MAX_SECONDS),
     '-an',
-    '-vf', `fps=${fps},${PAD_FILTER},format=yuva420p`,
+    '-vf', `fps=${fps},${padFilter},format=yuva420p`,
     '-c:v', 'libwebp',
     '-lossless', '0',
     '-q:v', String(quality),
@@ -104,11 +111,11 @@ function motionRecipe(quality, fps) {
   ]
 }
 
-const toMotion = (source, quality, fps) => transcode(source, motionRecipe(quality, fps), 'webp', 45000)
+const toMotion = (source, profile) => transcode(source, motionRecipe(profile), 'webp', 60000)
 
 async function siftAudio(source) {
   try {
-    const output = await transcode(source, ['-t', String(AUDIO_LIMIT), ...OPUS_ARGS], 'ogg')
+    const output = await transcode(source, ['-t', String(MAX_SECONDS), ...OPUS_ARGS], 'ogg', 45000)
     return output?.length ? output : null
   } catch {
     return null
@@ -156,13 +163,16 @@ async function stampExif(buffer) {
 
 async function buildMotionSticker(source) {
   const raw = Buffer.from(source)
-  let bytes = await stampExif(await toMotion(raw, 50, 10))
-  if (bytes.length > WEBP_LIMIT) {
-    const lean = await toMotion(raw, 35, 8)
-    const stamped = await stampExif(lean)
-    bytes = stamped.length <= WEBP_LIMIT ? stamped : lean
+  let bestBytes = null
+
+  for (const profile of WEBP_PROFILES) {
+    const encoded = await toMotion(raw, profile)
+    const stamped = await stampExif(encoded)
+    bestBytes = stamped.length <= WEBP_LIMIT ? stamped : encoded
+    if (bestBytes.length <= WEBP_LIMIT) break
   }
-  return { bytes, meta: inspectWebp(bytes) }
+
+  return { bytes: bestBytes, meta: inspectWebp(bestBytes) }
 }
 
 async function deliverStickerAudio(conn, chat, origin, sticker) {
@@ -177,9 +187,11 @@ async function deliverStickerAudio(conn, chat, origin, sticker) {
     bridge.message.upload(sticker.bytes, { type: 'image' })
   ])
 
+  const durationSec = Math.min(MAX_SECONDS, Math.ceil(Number(sticker.seconds || 0))) || undefined
   const soundMessage = proto.Message.AudioMessage.encode({
     ...sound,
     mimetype: OPUS_MIME,
+    ...(durationSec ? { seconds: durationSec } : {}),
     ptt: true
   }).finish()
 
@@ -205,10 +217,10 @@ let handler = async (m, { conn, command, usedPrefix }) => {
   const isVideo = mime.startsWith('video/') || mtype === 'videoMessage'
   const isImage = (mime.startsWith('image/') && !mime.includes('webp')) || mtype === 'imageMessage'
 
-  // Mode Sound Sticker (.sa) khusus video bersuara
   if (isSoundCmd && isVideo) {
-    if (Number(payload.seconds || 0) > VIDEO_LIMIT) {
-      return m.reply(`Maksimal durasi video untuk stiker audio adalah ${VIDEO_LIMIT} detik!`)
+    const seconds = Number(payload.seconds || 0)
+    if (seconds > MAX_SECONDS) {
+      return m.reply(`Maksimal durasi video untuk stiker audio adalah ${MAX_SECONDS} detik!`)
     }
 
     const raw = await q.download()
@@ -216,13 +228,16 @@ let handler = async (m, { conn, command, usedPrefix }) => {
 
     if (global.stiker_wait) m.reply(global.stiker_wait)
 
-    const sticker = await buildMotionSticker(raw)
-    const track = await siftAudio(raw)
+    const [sticker, track] = await Promise.all([
+      buildMotionSticker(raw),
+      siftAudio(raw)
+    ])
 
     await deliverStickerAudio(conn, m.chat, m, {
       bytes: sticker.bytes,
       meta: sticker.meta,
-      track
+      track,
+      seconds
     })
 
     if (!track) {
@@ -231,7 +246,6 @@ let handler = async (m, { conn, command, usedPrefix }) => {
     return
   }
 
-  //  Mode Stiker Biasa (.s / .sticker) + Fallback otomatis jika .sa dipakai pada gambar
   if (isImage) {
     const media = await q.download()
     if (global.stiker_wait) m.reply(global.stiker_wait)
@@ -256,7 +270,7 @@ let handler = async (m, { conn, command, usedPrefix }) => {
   }
 
   if (isSoundCmd) {
-    throw `Kirim/Balas Video Bersuara Dengan Caption ${usedPrefix + command}\nDurasi Video Maksimal ${VIDEO_LIMIT} Detik`
+    throw `Kirim/Balas Video Bersuara Dengan Caption ${usedPrefix + command}\nDurasi Video Maksimal ${MAX_SECONDS} Detik`
   }
 
   throw `Kirim Gambar/Video Dengan Caption ${usedPrefix + command}\nDurasi Video 1-6 Detik`
