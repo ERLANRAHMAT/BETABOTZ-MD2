@@ -236,7 +236,7 @@ let handler = async (
           global.dfail("rowner", m, conn);
           throw false;
         }
-        global.opts["pconly"] = isEnable;
+        await setGlobalOption(conn, "pconly", isEnable);
         break;
       case "gconly":
       case "grouponly":
@@ -245,7 +245,7 @@ let handler = async (
           global.dfail("rowner", m, conn);
           throw false;
         }
-        global.opts["gconly"] = isEnable;
+        await setGlobalOption(conn, "gconly", isEnable);
         break;
       case "swonly":
       case "statusonly":
@@ -390,10 +390,11 @@ let handler = async (
           throw false;
         }
         let botJid = conn.user?.jid || conn.user?.id;
-        
+
         if (!global.db.data.settings) global.db.data.settings = {};
-        if (!global.db.data.settings[botJid]) global.db.data.settings[botJid] = {};
-        
+        if (!global.db.data.settings[botJid])
+          global.db.data.settings[botJid] = {};
+
         global.db.data.settings[botJid].limitUsed = isEnable;
         global.limitUsed = isEnable;
         break;
@@ -469,6 +470,23 @@ ${usedPrefix}disable welcome
     }
   }
 };
+
+async function setGlobalOption(conn, option, enabled) {
+  const botJid = conn.user?.jid || conn.user?.id;
+  if (!botJid) throw new Error("Cannot save bot options without the bot JID.");
+
+  if (!global.db.data.settings) global.db.data.settings = {};
+  if (!global.db.data.settings[botJid]) {
+    global.db.data.settings[botJid] = {};
+  }
+  const botSettings = global.db.data.settings[botJid];
+  if (!botSettings.globalOptions) botSettings.globalOptions = {};
+  botSettings.globalOptions[option] = enabled;
+
+  await global.db.write();
+  global.opts[option] = enabled;
+}
+
 handler.help = ["en", "dis"].map((v) => v + "able <option>");
 handler.tags = ["group", "owner"];
 handler.command = /^((en|dis)able|(tru|fals)e|(turn)?o(n|ff))$/i;

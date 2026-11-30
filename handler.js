@@ -3,12 +3,26 @@ import simple, { isNewsletterJid } from './lib/simple.js'
 import util from 'util'
 import print from './lib/print.js'
 
+const restoredGlobalOptions = new Set()
+const groupOnlyNoticeInFlight = new Set()
 const isNumber = x => typeof x === 'number' && !isNaN(x)
 const delay = ms => isNumber(ms) && new Promise(resolve => setTimeout(resolve, ms))
 
 export default {
     async handler(chatUpdate) {
         if (global.db.data == null) await loadDatabase()
+        const botJid = this.user?.jid || this.user?.id
+        if (botJid && !restoredGlobalOptions.has(botJid)) {
+            const savedOptions = global.db.data.settings?.[botJid]?.globalOptions
+            if (savedOptions && global.opts) {
+                for (const option of ['pconly', 'gconly']) {
+                    if (typeof savedOptions[option] === 'boolean') {
+                        global.opts[option] = savedOptions[option]
+                    }
+                }
+            }
+            restoredGlobalOptions.add(botJid)
+        }
         this.msgqueque = this.msgqueque || []
         // console.log(chatUpdate)
         if (!chatUpdate) return
@@ -1015,7 +1029,46 @@ export default {
             }
             if (!m.fromMe && !isOwnerSelf && opts['self']) return
             if (opts['pconly'] && m.chat.endsWith('g.us')) return
-            if (opts['gconly'] && !m.chat.endsWith('g.us')) return
+            if (opts['gconly'] && !m.chat.endsWith('g.us')) {
+                const sender = m.sender
+                const user = sender && global.db.data.users[sender]
+                if (
+                    m.chat !== 'status@broadcast' &&
+                    !m.fromMe &&
+                    user &&
+                    !user.gconlyNoticeSent &&
+                    !groupOnlyNoticeInFlight.has(sender)
+                ) {
+                    groupOnlyNoticeInFlight.add(sender)
+                    try {
+                        const groupLink =
+                            global.gc ||
+                            'https://chat.whatsapp.com/FtqsG7AFyNlCGQbLrNLh55?mode=gi_t'
+                        const ownerNumber = String(
+                            global.numberowner || '6281289694906',
+                        ).replace(/^\+/, '')
+                        await this.sendMessage(m.chat, {
+                          text: `Halo kak, bot ini khusus grup. Kakak bisa masuk ke grup bot untuk menggunakannya, ya.
+
+> Admin mohon jangan gunakan bot via private chat agar bot tidak dibanned. Terima kasih.
+
+Link Grup: ${groupLink}
+
+Jika berminat menyewa bot, hubungi nomor owner:
+Nomor Owner: ${ownerNumber}
+
+Punya masalah tugas sering terlambat? Admin punya layanan yang bisa dicoba di link berikut:
+https://task.aniqu.biz.id
+> Jika bingung, admin bisa mengarahkan dan membantu setup 🙂`,
+                        });
+                        user.gconlyNoticeSent = true
+                        await global.db.write()
+                    } finally {
+                        groupOnlyNoticeInFlight.delete(sender)
+                    }
+                }
+                return
+            }
             if (opts['swonly'] && m.chat !== 'status@broadcast') return
             if (typeof m.text !== 'string') m.text = ''
             if (opts['queque'] && m.text) {
