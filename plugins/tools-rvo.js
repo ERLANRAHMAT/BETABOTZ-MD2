@@ -7,6 +7,54 @@ import {
   normalizeMediaBody
 } from '../lib/viewonce.js';
 
+// Konfigurasi pencegahan anti-suspend
+const ROUTE_GROUP_TO_PM = false; // true = hasil RVO di grup dikirim ke PM peminta (lebih aman untuk grup)
+const USER_COOLDOWN_MS = 15_000; // Jeda minimal per user (15 detik)
+const CHAT_COOLDOWN_MS = 5_000;  // Jeda minimal per chat/grup (5 detik)
+
+const cooldownState = globalThis.__rvoCooldown ??= {
+  users: new Map(),
+  chats: new Map()
+};
+
+if (global.conn) {
+  installViewOnce(global.conn._client || global.conn);
+}
+
+function checkCooldown(userJid, chatJid) {
+  const now = Date.now();
+
+  for (const [k, exp] of cooldownState.users) {
+    if (exp <= now) cooldownState.users.delete(k);
+  }
+  for (const [k, exp] of cooldownState.chats) {
+    if (exp <= now) cooldownState.chats.delete(k);
+  }
+
+  const userExp = cooldownState.users.get(userJid) || 0;
+  if (userExp > now) {
+    return Math.ceil((userExp - now) / 1000);
+  }
+
+  const chatExp = cooldownState.chats.get(chatJid) || 0;
+  if (chatExp > now) {
+    return Math.ceil((chatExp - now) / 1000);
+  }
+
+  return 0;
+}
+
+function setCooldown(userJid, chatJid) {
+  const now = Date.now();
+  cooldownState.users.set(userJid, now + USER_COOLDOWN_MS);
+  cooldownState.chats.set(chatJid, now + CHAT_COOLDOWN_MS);
+}
+
+function randomDelay(minMs = 1500, maxMs = 3000) {
+  const ms = Math.floor(Math.random() * (maxMs - minMs + 1)) + minMs;
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 function getFileName(type, body) {
   if (type === 'documentMessage' && body?.fileName) return body.fileName;
   const mime = String(body?.mimetype || '').toLowerCase();
@@ -55,6 +103,11 @@ let handler = async (m, { conn }) => {
   const q = m.quoted ? m.quoted : m;
   if (!q || q === m) {
     return m.reply('Balas pesan *view once* (foto/video/VN) yang ingin dibuka.');
+  }
+
+  const waitSec = checkCooldown(m.sender, m.chat);
+  if (waitSec > 0) {
+    return m.reply(`Tunggu *${waitSec} detik* sebelum menggunakan perintah ini lagi.`);
   }
 
   const stanzaId =
@@ -113,10 +166,23 @@ let handler = async (m, { conn }) => {
     return m.reply('Media gagal dimuat!');
   }
 
+  setCooldown(m.sender, m.chat);
+
+  const targetJid = (m.isGroup && ROUTE_GROUP_TO_PM) ? m.sender : m.chat;
   const caption = resolvedBody?.caption || '';
   const filename = getFileName(resolvedType, resolvedBody);
 
-  await conn.sendFile(m.chat, mediaBuffer, filename, caption, m);
+  // Simulasi presence & jeda natural sebelum mengunggah ulang media
+  await conn.sendPresenceUpdate?.('composing', targetJid).catch(() => {});
+  await randomDelay(1500, 3000);
+
+  // Kirim tanpa quoting stub view-once (quoted = null)
+  await conn.sendFile(targetJid, mediaBuffer, filename, caption, null);
+  await conn.sendPresenceUpdate?.('paused', targetJid).catch(() => {});
+
+  if (m.isGroup && ROUTE_GROUP_TO_PM) {
+    await m.reply('Media berhasil dibuka dan dikirim ke *private chat* kamu.');
+  }
 };
 
 handler.before = async function (m, { conn }) {
@@ -132,8 +198,7 @@ handler.before = async function (m, { conn }) {
 handler.help = ['readviewonce'];
 handler.tags = ['tools'];
 handler.command = /^(readviewonce|read|rvo|liat|readvo)$/i;
-handler.premium = false;
-handler.register = false;
+handler.limit = true;
 handler.fail = null;
 
 export default handler;
