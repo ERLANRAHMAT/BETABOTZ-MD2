@@ -9,11 +9,11 @@ const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg'
 const SESSION_TIMEOUT = 30_000 // 30 detik
 const AUDIO_LIMIT = 10
 const VIDEO_LIMIT = 10
-const WEBP_LIMIT = 1024 * 1024
+const WEBP_LIMIT = 650 * 1024 // Batas aman ukuran stiker animasi di iOS & Android
 const SCRATCH_DIR = path.join(process.cwd(), 'tmp', 'sacustom')
 const OPUS_MIME = 'audio/ogg; codecs=opus'
 const WEBP_MIME = 'image/webp'
-const PAD_FILTER = 'scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000'
+const PAD_FILTER = 'scale=512:512:force_original_aspect_ratio=decrease:flags=lanczos,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000'
 const OPUS_ARGS = [
   '-vn',
   '-map_metadata', '-1',
@@ -22,6 +22,14 @@ const OPUS_ARGS = [
   '-ar', '48000',
   '-ac', '1',
   '-f', 'ogg'
+]
+
+// Kanvas output tetap 512x512 agar kompatibel penuh di iOS, dengan FPS tinggi agar animasi mulus
+const WEBP_PROFILES = [
+  { inner: 512, fps: 15, quality: 62 }, // Sangat mulus (durasi 1-6 detik)
+  { inner: 480, fps: 12, quality: 52 }, // Mulus (durasi 7-10 detik)
+  { inner: 420, fps: 12, quality: 44 }, // Seimbang untuk video gerak cepat
+  { inner: 360, fps: 10, quality: 38 }  // Fallback hemat ukuran
 ]
 
 const store = (conn) => (conn.sacustom = conn.sacustom && typeof conn.sacustom === 'object' ? conn.sacustom : {})
@@ -58,7 +66,7 @@ function lengthDelimited(id, payload) {
   return Uint8Array.from([...varint((id << 3) | 2), ...varint(payload.length), ...payload])
 }
 
-function transcode(source, recipe, extension, timeout = 30000) {
+function transcode(source, recipe, extension, timeout = 45000) {
   fs.mkdirSync(SCRATCH_DIR, { recursive: true })
   const tag = randomUUID()
   const inFile = path.join(SCRATCH_DIR, `${tag}.src`)
@@ -68,7 +76,7 @@ function transcode(source, recipe, extension, timeout = 30000) {
   return new Promise((resolve, reject) => {
     const worker = spawn(FFMPEG, [
       '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
-      '-threads', '1',
+      '-threads', '2',
       '-i', inFile,
       ...recipe,
       outFile
@@ -117,21 +125,30 @@ const toStill = (source) => transcode(source, [
   '-vf', `format=rgba,${PAD_FILTER}`,
   '-c:v', 'libwebp',
   '-lossless', '0',
-  '-q:v', '80',
+  '-q:v', '82',
   '-f', 'webp'
 ], 'webp')
 
-const toMotion = (source, quality, fps) => transcode(source, [
-  '-t', String(VIDEO_LIMIT),
-  '-fs', '0.7M',
-  '-an',
-  '-vf', `fps=${fps},${PAD_FILTER},format=yuva420p`,
-  '-c:v', 'libwebp',
-  '-lossless', '0',
-  '-q:v', String(quality),
-  '-loop', '0',
-  '-f', 'webp'
-], 'webp', 45000)
+function toMotion(source, { inner, fps, quality }) {
+  const vf = [
+    `fps=${fps}`,
+    `scale=${inner}:${inner}:force_original_aspect_ratio=decrease:flags=lanczos`,
+    'pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000',
+    'format=yuva420p'
+  ].join(',')
+
+  return transcode(source, [
+    '-t', String(VIDEO_LIMIT),
+    '-an',
+    '-vf', vf,
+    '-c:v', 'libwebp',
+    '-lossless', '0',
+    '-compression_level', '4',
+    '-q:v', String(quality),
+    '-loop', '0',
+    '-f', 'webp'
+  ], 'webp', 50000)
+}
 
 function looksWebp(buffer) {
   return Buffer.isBuffer(buffer) &&
@@ -172,7 +189,7 @@ async function stampExif(buffer) {
   }
 }
 
-async function buildVisualSticker(source, kind) {
+async function buildVisualSticker(source, kind, hintSeconds = 0) {
   const raw = Buffer.from(source)
 
   if (kind === 'sticker') {
@@ -181,13 +198,17 @@ async function buildVisualSticker(source, kind) {
   }
 
   if (kind === 'video') {
-    let bytes = await stampExif(await toMotion(raw, 50, 10))
-    if (bytes.length > WEBP_LIMIT) {
-      const lean = await toMotion(raw, 35, 8)
-      const stamped = await stampExif(lean)
-      bytes = stamped.length <= WEBP_LIMIT ? stamped : lean
+    const startIdx = hintSeconds > 6 ? 1 : 0
+    let bestBytes = null
+
+    for (let i = startIdx; i < WEBP_PROFILES.length; i++) {
+      const encoded = await toMotion(raw, WEBP_PROFILES[i])
+      const stamped = await stampExif(encoded)
+      bestBytes = stamped.length <= WEBP_LIMIT ? stamped : encoded
+      if (bestBytes.length <= WEBP_LIMIT) break
     }
-    return { bytes, meta: inspectWebp(bytes) }
+
+    return { bytes: bestBytes, meta: inspectWebp(bestBytes) }
   }
 
   const base = looksWebp(raw) ? raw : await toStill(raw)
@@ -212,8 +233,8 @@ async function deliverStickerAudio(conn, chat, origin, sticker) {
     stickerMessage: {
       ...visual,
       mimetype: WEBP_MIME,
-      width: sticker.meta.width,
-      height: sticker.meta.height,
+      width: 512,
+      height: 512,
       isAnimated: sticker.meta.animated,
       $unknowns: [lengthDelimited(26, soundMessage)]
     }
@@ -256,7 +277,8 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
     )
   }
 
-  if (kind === 'video' && Number(payload.seconds || 0) > 15) {
+  const seconds = Number(payload.seconds || 0)
+  if (kind === 'video' && seconds > 15) {
     return m.reply('Maksimal durasi video adalah 15 detik!')
   }
 
@@ -264,7 +286,7 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
     const raw = await source.download()
     if (!raw?.length) throw new Error('Gagal mengunduh media.')
 
-    const sticker = await buildVisualSticker(raw, kind)
+    const sticker = await buildVisualSticker(raw, kind, seconds)
 
     cleanup(conn, key)
     conn.sacustom[key] = {
