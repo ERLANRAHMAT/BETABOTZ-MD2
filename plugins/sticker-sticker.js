@@ -7,7 +7,7 @@ import { addExif } from '../lib/sticker.js'
 
 const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg'
 const MAX_SECONDS = 20
-const WEBP_LIMIT = 650 * 1024 // Batas aman stiker animasi di iOS & Android
+const WEBP_LIMIT = 980 * 1024; // Batas aman stiker animasi di iOS & Android
 const SCRATCH_DIR = path.join(process.cwd(), 'tmp', 'stca')
 const OPUS_MIME = 'audio/ogg; codecs=opus'
 const WEBP_MIME = 'image/webp'
