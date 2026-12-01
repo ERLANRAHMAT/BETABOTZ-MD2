@@ -7,7 +7,7 @@ import { addExif } from '../lib/sticker.js'
 
 const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg'
 const MAX_SECONDS = 20
-const WEBP_LIMIT = 980 * 1024 
+const WEBP_LIMIT = 650 * 1024 // Batas aman stiker animasi di iOS & Android
 const SCRATCH_DIR = path.join(process.cwd(), 'tmp', 'stca')
 const OPUS_MIME = 'audio/ogg; codecs=opus'
 const WEBP_MIME = 'image/webp'
@@ -17,6 +17,7 @@ const OPUS_ARGS = [
   '-map_metadata', '-1',
   '-af', 'aresample=async=1:first_pts=0',
   '-c:a', 'libopus',
+  '-application', 'voip',
   '-b:a', '48k',
   '-vbr', 'on',
   '-ar', '48000',
@@ -24,11 +25,13 @@ const OPUS_ARGS = [
   '-f', 'ogg'
 ]
 
+// Kanvas output SELALU 512x512 (syarat wajib iOS), hanya skala konten dalam yang disesuaikan
 const WEBP_PROFILES = [
-  { size: 512, fps: 10, quality: 48 },
-  { size: 384, fps: 9, quality: 38 },
-  { size: 320, fps: 8, quality: 30 },
-  { size: 256, fps: 7, quality: 25 }
+  { inner: 512, fps: 15, quality: 62 }, // Sangat mulus (durasi pendek)
+  { inner: 480, fps: 12, quality: 52 }, // Mulus (durasi menengah)
+  { inner: 420, fps: 12, quality: 44 }, // Seimbang (durasi 10-15 detik)
+  { inner: 360, fps: 10, quality: 38 }, // Hemat ukuran (durasi 15-20 detik)
+  { inner: 320, fps: 10, quality: 32 }  // Fallback akhir untuk video ramai/noise
 ]
 
 function varint(value) {
@@ -46,6 +49,30 @@ function lengthDelimited(id, payload) {
   return Uint8Array.from([...varint((id << 3) | 2), ...varint(payload.length), ...payload])
 }
 
+function parseOggOpusDuration(oggBuffer) {
+  if (!Buffer.isBuffer(oggBuffer) || oggBuffer.length < 28) return 0
+  let pos = oggBuffer.length
+  while (pos > 0) {
+    const idx = oggBuffer.lastIndexOf('OggS', pos - 1)
+    if (idx === -1) break
+    if (idx + 14 <= oggBuffer.length) {
+      const granule = oggBuffer.readBigUInt64LE(idx + 6)
+      if (granule > 0n && granule !== 0xffffffffffffffffn) {
+        return Math.max(1, Math.min(MAX_SECONDS, Math.ceil(Number(granule) / 48000)))
+      }
+    }
+    pos = idx
+  }
+  return 0
+}
+
+function buildWaveform(seed = 1) {
+  return Uint8Array.from({ length: 64 }, (_, i) => {
+    const wave = Math.sin((i + seed) * 0.45) * 24 + Math.cos(i * 0.9) * 14 + 46
+    return Math.max(12, Math.min(92, Math.round(wave)))
+  })
+}
+
 function transcode(source, recipe, extension, timeout = 60000) {
   fs.mkdirSync(SCRATCH_DIR, { recursive: true })
   const tag = randomUUID()
@@ -56,7 +83,7 @@ function transcode(source, recipe, extension, timeout = 60000) {
   return new Promise((resolve, reject) => {
     const worker = spawn(FFMPEG, [
       '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
-      '-threads', '1',
+      '-threads', '2',
       '-i', inFile,
       ...recipe,
       outFile
@@ -97,14 +124,21 @@ function transcode(source, recipe, extension, timeout = 60000) {
   })
 }
 
-function motionRecipe({ size, fps, quality }) {
-  const padFilter = `scale=${size}:${size}:force_original_aspect_ratio=decrease,pad=${size}:${size}:(ow-iw)/2:(oh-ih)/2:color=0x00000000`
+function motionRecipe({ inner, fps, quality }) {
+  const vf = [
+    `fps=${fps}`,
+    `scale=${inner}:${inner}:force_original_aspect_ratio=decrease:flags=lanczos`,
+    'pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000',
+    'format=yuva420p'
+  ].join(',')
+
   return [
     '-t', String(MAX_SECONDS),
     '-an',
-    '-vf', `fps=${fps},${padFilter},format=yuva420p`,
+    '-vf', vf,
     '-c:v', 'libwebp',
     '-lossless', '0',
+    '-compression_level', '4',
     '-q:v', String(quality),
     '-loop', '0',
     '-f', 'webp'
@@ -161,12 +195,13 @@ async function stampExif(buffer) {
   }
 }
 
-async function buildMotionSticker(source) {
+async function buildMotionSticker(source, hintSeconds = 0) {
   const raw = Buffer.from(source)
+  const startIdx = hintSeconds > 14 ? 3 : hintSeconds > 8 ? 1 : 0
   let bestBytes = null
 
-  for (const profile of WEBP_PROFILES) {
-    const encoded = await toMotion(raw, profile)
+  for (let i = startIdx; i < WEBP_PROFILES.length; i++) {
+    const encoded = await toMotion(raw, WEBP_PROFILES[i])
     const stamped = await stampExif(encoded)
     bestBytes = stamped.length <= WEBP_LIMIT ? stamped : encoded
     if (bestBytes.length <= WEBP_LIMIT) break
@@ -183,24 +218,28 @@ async function deliverStickerAudio(conn, chat, origin, sticker) {
 
   const bridge = conn._client
   const [sound, visual] = await Promise.all([
-    bridge.message.upload(sticker.track, { type: 'audio' }),
-    bridge.message.upload(sticker.bytes, { type: 'image' })
+    bridge.message.upload(sticker.track, { type: 'audio', mimetype: OPUS_MIME }),
+    bridge.message.upload(sticker.bytes, { type: 'image', mimetype: WEBP_MIME })
   ])
 
-  const durationSec = Math.min(MAX_SECONDS, Math.ceil(Number(sticker.seconds || 0))) || undefined
+  const oggDuration = parseOggOpusDuration(sticker.track)
+  const fallbackDuration = Math.min(MAX_SECONDS, Math.ceil(Number(sticker.seconds || 0)))
+  const durationSec = oggDuration || fallbackDuration || 1
+
   const soundMessage = proto.Message.AudioMessage.encode({
     ...sound,
     mimetype: OPUS_MIME,
-    ...(durationSec ? { seconds: durationSec } : {}),
-    ptt: true
+    seconds: durationSec,
+    ptt: true,
+    waveform: buildWaveform(durationSec)
   }).finish()
 
   await conn.sendMessage(chat, {
     stickerMessage: {
       ...visual,
       mimetype: WEBP_MIME,
-      width: sticker.meta.width,
-      height: sticker.meta.height,
+      width: 512,
+      height: 512,
       isAnimated: sticker.meta.animated,
       $unknowns: [lengthDelimited(26, soundMessage)]
     }
@@ -229,7 +268,7 @@ let handler = async (m, { conn, command, usedPrefix }) => {
     if (global.stiker_wait) m.reply(global.stiker_wait)
 
     const [sticker, track] = await Promise.all([
-      buildMotionSticker(raw),
+      buildMotionSticker(raw, seconds),
       siftAudio(raw)
     ])
 
