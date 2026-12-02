@@ -71,7 +71,27 @@ const SCHEMES = {
   'warm-yellow-tonal': 'Warm-Yellow@Tonal'
 }
 
+const ANIMS = {
+  gradient: 'gradient',
+  iridescent: 'iridescent',
+  aurora: 'aurora',
+  'lava-lamp': 'lavaLamp',
+  lavalamp: 'lavaLamp'
+}
+
+const ANIM_KEYS = ['gradient', 'iridescent', 'aurora', 'lava-lamp']
+
 const THEME_TIMESTAMP = () => Date.now()
+
+function parseAnim(text) {
+  const tokens = String(text || '').trim().split(/\s+/).filter(Boolean)
+  if (/^(animasi|animated)$/i.test(tokens[0] || '')) tokens.shift()
+  const id = ANIMS[(tokens.shift() || '').toLowerCase().replace(/[\s_]+/g, '-')]
+  if (!id) return null
+  if (!tokens.length) return { id, dim: null }
+  if (tokens.length > 1 || !/^\d+(\.\d+)?$/.test(tokens[0])) return null
+  return { id, dim: Number(tokens[0]) }
+}
 
 function bubbleList() {
   let list = ''
@@ -85,21 +105,33 @@ function colorList() {
   return list
 }
 
+function animList() {
+  let list = ''
+  for (const key of ANIM_KEYS) list += `◦ *${key}* : ${ANIMS[key]}\n`
+  return list
+}
+
 function usage(prefix, command) {
   const cmd = `${prefix}${command}`
   let capt = `乂 *T E M A  G R U P*\n\n`
-  capt += `\n*Contoh*\n`;
+   capt += `\n*Contoh*\n`;
   capt += `◦ ${cmd} pink\n`;
   capt += `◦ ${cmd} #FF69B4\n`;
   capt += `◦ ${cmd} bubble royal-blue-tonal\n`;
   capt += `◦ ${cmd} pink | royal-blue-tonal\n`;
-  capt += `◦ ${cmd} reset\n`;
-  capt += `◦ Reply gambar + ${cmd}\n`;
-  capt += `◦ ${cmd} https://link-gambar.jpg`;
+  capt += `◦ ${cmd} animasi aurora\n`
+  capt += `◦ ${cmd} animasi lava-lamp 0.2\n`
+  capt += `◦ ${cmd} aurora | royal-blue-tonal\n`
+  capt += `◦ ${cmd} reset\n`
+  capt += `◦ Reply gambar + ${cmd}\n`
+  capt += `◦ ${cmd} https://link-gambar.jpg\n`
+  capt += `◦ ${cmd} https://link-gambar.jpg | royal-blue-tonal`
   capt += `*Warna wallpaper*\n`
   capt += colorList()
   capt += `\n*Skema bubble*\n`
   capt += bubbleList()
+  capt += `\n*Animasi wallpaper*\n`
+  capt += animList()
   return capt
 }
 
@@ -112,8 +144,7 @@ function normalizeBubble(value) {
   if (!raw) return null
   if (raw.includes('@')) return raw
   const key = raw.toLowerCase().replace(/[\s_]+/g, '-')
-  if (SCHEMES[key]) return SCHEMES[key]
-  return key.split('-').map(v => v.charAt(0).toUpperCase() + v.slice(1)).join('-')
+  return SCHEMES[key] || null
 }
 
 function parseThemeInput(text) {
@@ -124,10 +155,15 @@ function parseThemeInput(text) {
   const lower = (bg || '').toLowerCase()
   const payload = {}
   const hex = PRESETS[lower] || (/^#?[0-9a-f]{6}$/i.test(bg || '') ? bg.replace(/^#/, '') : null)
+  const anim = hex ? null : parseAnim(bg)
   if (hex) payload.hex = hex
-  else if (bubblePart === undefined && bg && lower !== 'bubble') payload.bubble = normalizeBubble(bg)
+  else if (anim) payload.anim = anim
+  else if (bubblePart === undefined && bg && lower !== 'bubble' && !/^animasi\b/i.test(bg)) {
+    const scheme = normalizeBubble(bg)
+    if (scheme) payload.bubble = scheme
+  }
   if (bubblePart) payload.bubble = normalizeBubble(bubblePart)
-  return payload.hex || payload.bubble ? payload : null
+  return payload.hex || payload.bubble || payload.anim ? payload : null
 }
 
 function buildThemeSetting(payload) {
@@ -144,15 +180,15 @@ function buildThemeSetting(payload) {
       backgroundDarkArgb: argb,
       isDoodleEnabled: true
     }
+  } else if (payload.anim) {
+    setting.wallpaper = 'animatedWallpaper'
+    setting.animatedWallpaper = { animatedWallpaperId: payload.anim.id }
+    if (payload.anim.dim !== null) setting.animatedWallpaper.dimLevel = payload.anim.dim
+  } else if (payload.image) {
+    setting.wallpaper = 'customImage'
+    setting.customImage = { ...payload.image, dimLevel: 0 }
   }
-  if (payload.bubble || payload.hex) return setting
-  if (payload.image) {
-    return {
-      settingTimestampMs: THEME_TIMESTAMP(),
-      wallpaper: 'customImage',
-      customImage: { ...payload.image, dimLevel: 0 }
-    }
-  }
+  if (payload.bubble || payload.hex || payload.anim || payload.image) return setting
   throw new Error('Tema tidak dikenali')
 }
 
@@ -278,23 +314,19 @@ async function sendChatTheme(conn, jid, themeSetting) {
 async function downloadImage(conn, found) {
   if (typeof found.holder?.download === 'function') {
     try {
-      const buffer = await found.holder.download();
-      if (buffer?.length) return Buffer.from(buffer);
-    } catch (e) {
-      console.log(e);
-      throw e;
-    }
+      const buffer = await found.holder.download()
+      if (buffer?.length) return Buffer.from(buffer)
+    } catch {}
   }
   const wrapped = { [found.type === 'document' ? 'documentMessage' : 'imageMessage']: found.media }
   const buffer = await conn._client.message.downloadBytes(wrapped)
   return Buffer.from(buffer)
 }
 
-async function getThemeImage(conn, m, text) {
+async function getThemeImage(conn, m, url) {
   const found = findImageMedia(m.quoted) || findImageMedia(m)
   if (found) return downloadImage(conn, found)
-  const url = String(text || '').trim().match(/^https?:\/\/\S+$/i)
-  if (url) return fetchUrlImage(url[0])
+  if (url) return fetchUrlImage(url)
   return null
 }
 
@@ -311,25 +343,36 @@ let handler = async (m, { conn, command, usedPrefix, text }) => {
   if (/^(list|warna|daftar)$/i.test(raw)) return m.reply(usage(usedPrefix, command))
 
   const bubbleOnly = raw.match(/^bubble\s+(.+)$/i)
-  const wantsImage = /^https?:\/\/\S+$/i.test(raw) || !!findImageMedia(m.quoted) || !!findImageMedia(m)
-  const parsed = bubbleOnly ? { bubble: normalizeBubble(bubbleOnly[1]) } : parseThemeInput(text)
+  const bgPart = String(text || '').split('|')[0].trim()
+  const urlSource = /^https?:\/\/\S+$/i.test(bgPart) ? bgPart : null
+  const wantsImage = !!urlSource || !!findImageMedia(m.quoted) || !!findImageMedia(m)
+  let parsed = null
+  if (bubbleOnly) {
+    const scheme = normalizeBubble(bubbleOnly[1])
+    if (!scheme) return m.reply(usage(usedPrefix, command))
+    parsed = { bubble: scheme }
+  } else {
+    parsed = parseThemeInput(text)
+  }
 
   if (!parsed && !wantsImage) {
     return m.reply(usage(usedPrefix, command))
   }
 
   let payload = parsed
-  if (!payload && wantsImage) {
-    const buffer = await getThemeImage(conn, m, text)
+  const needImage = wantsImage && !payload?.hex && !payload?.anim
+  if (needImage) {
+    const buffer = await getThemeImage(conn, m, urlSource)
     if (!buffer?.length) throw 'Gambar tidak bisa dibaca'
     m.reply('Mengunggah wallpaper...')
-    payload = { image: await uploadWallpaper(conn._client, buffer) }
+    payload = { ...(payload || {}), image: await uploadWallpaper(conn._client, buffer) }
   }
 
   await sendChatTheme(conn, m.chat, buildThemeSetting(payload))
   const parts = []
   if (payload.hex) parts.push(`#${payload.hex.toUpperCase()}`)
   if (payload.bubble) parts.push(`bubble ${payload.bubble}`)
+  if (payload.anim) parts.push(`animasi ${payload.anim.id}`)
   if (payload.image) parts.push('wallpaper gambar')
   if (payload.clearTheme) parts.push('tema bawaan')
   m.reply(`Tema grup diubah: ${parts.join(' + ') || 'ok'}`)
