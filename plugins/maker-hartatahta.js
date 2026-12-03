@@ -23,6 +23,7 @@ handler.limit = false
 export default handler
 
 import { spawn } from 'child_process'
+import { randomUUID } from 'crypto'
 import path from 'path'
 let src = path.join(__dirname, '../src/')
 let tmp = path.join(__dirname, '../tmp/')
@@ -30,6 +31,7 @@ let _font = path.join(src, 'font')
 let aesthetic = path.join(src, 'Aesthetic')
 function ht(text = '') {
   return new Promise((resolve, reject) => {
+    let textFile = path.join(tmp, `${randomUUID()}_tahta.txt`)
     let img = path.join(aesthetic, pickRandom(fs.readdirSync(aesthetic)))
     let font = path.join(_font, 'Roboto-Black.ttf')
     let w = 1024
@@ -44,7 +46,7 @@ function ht(text = '') {
       `[v:0]scale=${s}${format}[im]`,
       textArgs('HARTA', 'black', 'white', fsize, font, '(w-text_w)/2', `(h-text_h)/2-(text_h*${lh})`, w, h) + format + '[top]',
       textArgs('TAHTA', 'black', 'white', fsize, font, '(w-text_w)/2', `(h-text_h)/2`, w, h) + format + '[mid]',
-      textArgs(text, 'black', 'white', fsize, font, '(w-text_w)/2', `(h-text_h)/2+(text_h*${lh})`, w, h) + format + '[bot]',
+      textArgs(textFile, 'black', 'white', fsize, font, '(w-text_w)/2', `(h-text_h)/2+(text_h*${lh})`, w, h, true) + format + '[bot]',
       '[top][mid]blend=all_mode=addition[con]',
       '[con][bot]blend=all_mode=addition[txt]',
       `nullsrc=s=${s},geq='r=${xF}:g=${xF}:b=${xF}'[dx]`,
@@ -53,8 +55,8 @@ function ht(text = '') {
       '[im][wa]blend=all_mode=multiply:all_opacity=1'
     ]
 
-    let o = 1 * new Date + '_harta_tahta.png'
-    o = path.join(tmp, o)
+    fs.writeFileSync(textFile, text, { encoding: 'utf8', mode: 0o600 })
+    let o = path.join(tmp, `${randomUUID()}_harta_tahta.png`)
     let args = [
       '-y',
       '-i', img,
@@ -62,14 +64,13 @@ function ht(text = '') {
       '-frames:v', '1',
       o
     ]
-    console.log(layers)
-    console.log('ffmpeg', ...args)
     spawn('ffmpeg', args)
     .on('error', reject)
-    .on('close', () => {
+    .on('close', (code) => {
       try {
+        fs.unlinkSync(textFile)
+        if (code !== 0) return reject(new Error(`ffmpeg exited with code ${code}`))
         resolve(fs.readFileSync(o))
-        
       } catch (e) {
         reject(e)
       }
@@ -96,8 +97,15 @@ function formula(_var, freq, offset, amp, add) {
   return `(${add.toFixed(3)}+${amp.toFixed(4)}*sin(${offset.toFixed(6)}+2*PI*${_var}*${freq.toFixed(6)}))`
 }
 
-function textArgs(text, background, color, size, fontfile, x = '200' , y = '200', w = 1024, h = 1024) {
-  return `color=${background}:s=${w}x${h},drawtext=text='${text.replace(/[\\]/g, '\\$&')}':fontfile='${fontfile.replace(/[\\]/g, '\\$&')}':x=${x}:y=${y}:fontsize=${size}:fontcolor=${color}`
+function textArgs(text, background, color, size, fontfile, x = '200' , y = '200', w = 1024, h = 1024, textFile = false) {
+  let textOption = textFile
+    ? `textfile='${escapeFilterValue(text)}':expansion=none`
+    : `text='${text.replace(/[\\]/g, '\\$&')}'`
+  return `color=${background}:s=${w}x${h},drawtext=${textOption}:fontfile='${fontfile.replace(/[\\]/g, '\\$&')}':x=${x}:y=${y}:fontsize=${size}:fontcolor=${color}`
+}
+
+function escapeFilterValue(value) {
+  return value.replace(/[\\':]/g, '\\$&')
 }
 
 function pickRandom(list) {
