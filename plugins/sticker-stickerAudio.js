@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { proto } from '../lib/simple.js'
 import { addExif } from '../lib/sticker.js'
+import { detectVideoCrop } from '../lib/video-crop.js'
 
 const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg'
 const MAX_SECONDS = 20
@@ -124,8 +125,9 @@ function transcode(source, recipe, extension, timeout = 60000) {
   })
 }
 
-function motionRecipe({ inner, fps, quality }) {
+function motionRecipe({ inner, fps, quality }, crop) {
   const vf = [
+    ...(crop ? [`crop=${crop.width}:${crop.height}:${crop.x}:${crop.y}`] : []),
     `fps=${fps}`,
     `scale=${inner}:${inner}:force_original_aspect_ratio=decrease:flags=lanczos`,
     'pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000',
@@ -145,7 +147,7 @@ function motionRecipe({ inner, fps, quality }) {
   ]
 }
 
-const toMotion = (source, profile) => transcode(source, motionRecipe(profile), 'webp', 60000)
+const toMotion = (source, profile, crop) => transcode(source, motionRecipe(profile, crop), 'webp', 60000)
 
 async function siftAudio(source) {
   try {
@@ -198,10 +200,11 @@ async function stampExif(buffer) {
 async function buildMotionSticker(source, hintSeconds = 0) {
   const raw = Buffer.from(source)
   const startIdx = hintSeconds > 14 ? 3 : hintSeconds > 8 ? 1 : 0
+  const crop = await detectVideoCrop(raw, { ffmpeg: FFMPEG, scratchDir: SCRATCH_DIR })
   let bestBytes = null
 
   for (let i = startIdx; i < WEBP_PROFILES.length; i++) {
-    const encoded = await toMotion(raw, WEBP_PROFILES[i])
+    const encoded = await toMotion(raw, WEBP_PROFILES[i], crop)
     const stamped = await stampExif(encoded)
     bestBytes = stamped.length <= WEBP_LIMIT ? stamped : encoded
     if (bestBytes.length <= WEBP_LIMIT) break

@@ -3,9 +3,10 @@ import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { addExif } from '../lib/sticker.js'
+import { detectVideoCrop } from '../lib/video-crop.js'
 
 const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg'
-const MAX_SECONDS = 6
+const MAX_SECONDS = 20
 const WEBP_LIMIT = 980 * 1024
 const SCRATCH_DIR = path.join(process.cwd(), 'tmp', 'sticker')
 const WEBP_PROFILES = [
@@ -16,7 +17,7 @@ const WEBP_PROFILES = [
   { inner: 320, fps: 10, quality: 32 }
 ]
 
-function transcode(source, profile) {
+function transcode(source, profile, crop) {
   fs.mkdirSync(SCRATCH_DIR, { recursive: true })
   const tag = randomUUID()
   const inFile = path.join(SCRATCH_DIR, `${tag}.src`)
@@ -24,6 +25,7 @@ function transcode(source, profile) {
   fs.writeFileSync(inFile, source)
 
   const filter = [
+    ...(crop ? [`crop=${crop.width}:${crop.height}:${crop.x}:${crop.y}`] : []),
     `fps=${profile.fps}`,
     `scale=${profile.inner}:${profile.inner}:force_original_aspect_ratio=decrease:flags=lanczos`,
     'pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000',
@@ -91,9 +93,10 @@ async function stampExif(buffer) {
 }
 
 async function makeVideoSticker(source) {
+  const crop = await detectVideoCrop(source, { ffmpeg: FFMPEG, scratchDir: SCRATCH_DIR })
   let bestBytes
   for (const profile of WEBP_PROFILES) {
-    const encoded = await transcode(source, profile)
+    const encoded = await transcode(source, profile, crop)
     const stamped = await stampExif(encoded)
     bestBytes = stamped.length <= WEBP_LIMIT ? stamped : encoded
     if (bestBytes.length <= WEBP_LIMIT) break
