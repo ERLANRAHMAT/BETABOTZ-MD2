@@ -61,7 +61,7 @@ global.btc = "YOUR_APIKEY_HERE";
 //INI OPTIONAL BOLEH DI ISI BOLEH JUGA ENGGA//
 global.dana = "YOUR_APIKEY_HERE";
 // global.dana = process.env.API_KEY_DANA;
-//Daftar https://api.danafxc.my.id
+//Daftar https://api.aniqu.site
 
 //INI OPTIONAL BOLEH DI ISI BOLEH JUGA ENGGA
 // fitur reminder dan kelola tugas, cek di youtube https://www.youtube.com/playlist?list=PLGv_-znSuMIwhZPH2y06HWisHZbn7dXL3
@@ -72,13 +72,13 @@ global.taskToken = "YOUR_TOKEN_HERE";
 global.APIs = {
   lann: "https://api.betabotz.eu.org",
   btc: "https://api.botcahx.eu.org",
-  dana: "https://api.danafxc.my.id",
+  dana: "https://api.aniqu.site",
   taskToken: "https://task.aniqu.biz.id/",
 };
 global.APIKeys = {
   "https://api.betabotz.eu.org": global.lann,
   "https://api.botcahx.eu.org": global.btc, //OPSIONAL
-  "https://api.danafxc.my.id": global.dana, //OPSIONAL
+  "https://api.aniqu.site": global.dana, //OPSIONAL
   "https://task.aniqu.biz.id/": global.taskToken, //OPSIONAL
 };
 

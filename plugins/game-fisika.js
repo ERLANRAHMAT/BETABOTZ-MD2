@@ -9,7 +9,7 @@ let handler = async (m, { conn, usedPrefix }) => {
         conn.reply(m.chat, 'Masih ada soal belum terjawab di chat ini', conn.fisika[id][0])
         return;
     }
-    let src = await (await fetch(`https://api.danafxc.my.id/api/proxy/games?q=fisika&apikey=${dana}`)).json()
+    let src = await (await fetch(`https://api.aniqu.site/api/proxy/games?q=fisika&apikey=${dana}`)).json()
     let json = src
     let options = json.pilihan.map((opt, i) => `${String.fromCharCode(65 + i)}. ${opt}`).join('\n')
     let caption = `

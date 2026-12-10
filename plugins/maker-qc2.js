@@ -37,7 +37,7 @@ let handler = async (m, { conn, text, usedPrefix, command }) => {
   m.reply('_Sedang membuat Quote Card & mengonversi stiker..._');
   try {
     
-    let apiUrl = `https://api.danafxc.my.id/api/proxy/maker/qc?apikey=${dana}&text=${encodeURIComponent(text)}&username=${encodeURIComponent(username)}&avatar=${encodeURIComponent(uploadedAvatar)}`;
+    let apiUrl = `https://api.aniqu.site/api/proxy/maker/qc?apikey=${dana}&text=${encodeURIComponent(text)}&username=${encodeURIComponent(username)}&avatar=${encodeURIComponent(uploadedAvatar)}`;
 
     let response = await axios.post(apiUrl, null, {
       responseType: "arraybuffer",
