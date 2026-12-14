@@ -1,5 +1,5 @@
 
-## Harap Dipahami Sebelum Install - BETATEST 90%
+## Harap Dipahami Sebelum Install - UNTESTED
 
 ### Pembaruan:
 
@@ -201,7 +201,7 @@ node index.js [--options]
 ## Website ANIQU-task
 
 Sebuah sistem untuk mengelola dan pengingat yang di kirim melalui discord dan whatsapp 
-* **Tidak Wajib** [`Dashbaord`](https://task.aniqu.biz.id)
+* **Tidak Wajib** [`Dashbaord`](https://task.aniqu.site)
 - Tutorial [Youtube](https://youtube.com/playlist?list=PLGv_-znSuMIwhZPH2y06HWisHZbn7dXL3&si=PltQSbqZT5zotVZx)
 
 ---
