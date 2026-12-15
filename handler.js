@@ -2,6 +2,7 @@ const __filename = import.meta.filename;
 import simple, { isNewsletterJid } from './lib/simple.js'
 import util from 'util'
 import print from './lib/print.js'
+import { startBotStatusReporter } from './lib/botStatusReporter.js'
 
 const restoredGlobalOptions = new Set()
 const groupOnlyNoticeInFlight = new Set()
@@ -11,6 +12,7 @@ const delay = ms => isNumber(ms) && new Promise(resolve => setTimeout(resolve, m
 export default {
     async handler(chatUpdate) {
         if (global.db.data == null) await loadDatabase()
+        startBotStatusReporter(this)
         const botJid = this.user?.jid || this.user?.id
         if (botJid && !restoredGlobalOptions.has(botJid)) {
             const savedOptions = global.db.data.settings?.[botJid]?.globalOptions
@@ -1058,7 +1060,7 @@ Jika berminat menyewa bot, hubungi nomor owner:
 Nomor Owner: ${ownerNumber}
 
 Punya masalah tugas sering terlambat? Admin punya layanan yang bisa dicoba di link berikut:
-https://task.aniqu.biz.id
+https://task.aniqu.site
 > Jika bingung, admin bisa mengarahkan dan membantu setup 🙂`,
                         });
                         user.gconlyNoticeSent = true

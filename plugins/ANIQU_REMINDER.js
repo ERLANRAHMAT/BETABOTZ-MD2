@@ -120,7 +120,7 @@ function buildDynamicReminderMsg(tugasList, titleHeader) {
 
 async function getTugasMahasiswa() {
     try {
-        const url = `https://task.aniqu.biz.id/api/bot/tasks?token=${taskToken}`;
+        const url = `https://task.aniqu.site/api/bot/tasks?token=${taskToken}`;
         console.log('[ANIQU] Mengambil data tugas dari API...');
         const response = await axios.get(url);
         return response.data;
