@@ -39,12 +39,14 @@ let handler = async (m, { conn, args, usedPrefix, command }) => {
   await conn.sendMessage(
     m.chat,
     {
-      image: { url: 'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSIiXrZfzbrdryj4p1M69g0gLTVE7RR00k6kXSu4vPz12R5MhFQ-vhHjKE&s' },
+      image: {
+        url: "https://put.icu/s/3p2f9nto.jpg",
+      },
       caption: capt,
-      mentions: [m.sender]
+      mentions: [m.sender],
     },
-    { quoted: m }
-  )
+    { quoted: m },
+  );
 }
 
 handler.help = ['bank']
