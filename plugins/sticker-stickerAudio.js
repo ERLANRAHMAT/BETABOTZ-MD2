@@ -28,11 +28,10 @@ const OPUS_ARGS = [
 
 // Kanvas output SELALU 512x512 (syarat wajib iOS), hanya skala konten dalam yang disesuaikan
 const WEBP_PROFILES = [
-  { inner: 512, fps: 15, quality: 62 }, // Sangat mulus (durasi pendek)
-  { inner: 480, fps: 12, quality: 52 }, // Mulus (durasi menengah)
-  { inner: 420, fps: 12, quality: 44 }, // Seimbang (durasi 10-15 detik)
-  { inner: 360, fps: 10, quality: 38 }, // Hemat ukuran (durasi 15-20 detik)
-  { inner: 320, fps: 10, quality: 32 }  // Fallback akhir untuk video ramai/noise
+  { fps: 15, quality: 45, comp: 1 }, // 1-6 detik
+  { fps: 12, quality: 22, comp: 1 }, // 7-12 detik
+  { fps: 10,  quality: 16, comp: 1 }, // 13-20 detik
+  { fps: 6,  quality: 10, comp: 1 }  // fallback video sangat ramai
 ]
 
 function varint(value) {
@@ -125,11 +124,11 @@ function transcode(source, recipe, extension, timeout = 60000) {
   })
 }
 
-function motionRecipe({ inner, fps, quality }, crop) {
+function motionRecipe({ fps, quality }, crop) {
   const vf = [
     ...(crop ? [`crop=${crop.width}:${crop.height}:${crop.x}:${crop.y}`] : []),
     `fps=${fps}`,
-    `scale=${inner}:${inner}:force_original_aspect_ratio=decrease:flags=lanczos`,
+    'scale=512:512:force_original_aspect_ratio=decrease:flags=bilinear',
     'pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000',
     'format=yuva420p'
   ].join(',')
@@ -140,7 +139,7 @@ function motionRecipe({ inner, fps, quality }, crop) {
     '-vf', vf,
     '-c:v', 'libwebp',
     '-lossless', '0',
-    '-compression_level', '4',
+    '-compression_level', '1',
     '-q:v', String(quality),
     '-loop', '0',
     '-f', 'webp'
@@ -199,7 +198,7 @@ async function stampExif(buffer) {
 
 async function buildMotionSticker(source, hintSeconds = 0) {
   const raw = Buffer.from(source)
-  const startIdx = hintSeconds > 14 ? 3 : hintSeconds > 8 ? 1 : 0
+  const startIdx = hintSeconds > 12 ? 2 : hintSeconds > 6 ? 1 : 0
   const crop = await detectVideoCrop(raw, { ffmpeg: FFMPEG, scratchDir: SCRATCH_DIR })
   let bestBytes = null
 
