@@ -40,7 +40,7 @@ let handler = async (m, { conn, args, usedPrefix, command }) => {
     m.chat,
     {
       image: {
-        url: "https://put.icu/s/3p2f9nto.jpg",
+        url: "https://i.postimg.cc/1tqYkJJf/Whats-App-Image-2026-12-23-at-14-14-43.jpg",
       },
       caption: capt,
       mentions: [m.sender],
