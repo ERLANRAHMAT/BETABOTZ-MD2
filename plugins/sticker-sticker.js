@@ -16,11 +16,10 @@ const SCRATCH_DIR = path.join(process.cwd(), 'tmp', 'sticker')
 
 const STATIC_QUALITIES = [88, 78, 66, 52, 40]
 const WEBP_PROFILES = [
-  { inner: 512, fps: 15, quality: 62 },
-  { inner: 480, fps: 12, quality: 52 },
-  { inner: 420, fps: 12, quality: 44 },
-  { inner: 360, fps: 10, quality: 38 },
-  { inner: 320, fps: 10, quality: 32 }
+  { fps: 12, quality: 45, comp: 1 }, // 1-6 detik
+  { fps: 10, quality: 22, comp: 1 }, // 7-12 detik (sweet spot 1x render dari tes 12312.mp4)
+  { fps: 8,  quality: 16, comp: 1 }, // 13-20 detik
+  { fps: 6,  quality: 10, comp: 1 }  // Fallback video sangat ramai
 ]
 
 function detectImageCrop(inFile) {
@@ -277,7 +276,7 @@ function transcode(source, profile, crop) {
   const filter = [
     ...(crop ? [`crop=${crop.width}:${crop.height}:${crop.x}:${crop.y}`] : []),
     `fps=${profile.fps}`,
-    `scale=${profile.inner}:${profile.inner}:force_original_aspect_ratio=decrease:flags=lanczos`,
+    'scale=512:512:force_original_aspect_ratio=decrease:flags=bilinear',
     'pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000',
     'format=yuva420p'
   ].join(',')
@@ -292,7 +291,7 @@ function transcode(source, profile, crop) {
       '-vf', filter,
       '-c:v', 'libwebp',
       '-lossless', '0',
-      '-compression_level', '4',
+      '-compression_level', '1',
       '-q:v', String(profile.quality),
       '-loop', '0',
       '-f', 'webp',

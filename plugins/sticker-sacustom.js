@@ -27,11 +27,11 @@ const OPUS_ARGS = [
 
 // Kanvas output tetap 512x512 agar kompatibel penuh di iOS, dengan FPS tinggi agar animasi mulus
 const WEBP_PROFILES = [
-  { inner: 512, fps: 15, quality: 62 }, // Sangat mulus (durasi 1-6 detik)
-  { inner: 480, fps: 12, quality: 52 }, // Mulus (durasi 7-10 detik)
-  { inner: 420, fps: 12, quality: 44 }, // Seimbang untuk video gerak cepat
-  { inner: 360, fps: 10, quality: 38 }  // Fallback hemat ukuran
-]
+  { fps: 15, quality: 45, comp: 1 }, // 1-6 detik
+  { fps: 12, quality: 22, comp: 1 }, // 7-12 detik
+  { fps: 10, quality: 16, comp: 1 }, // 13-20 detik
+  { fps: 6, quality: 10, comp: 1 }, // fallback video sangat ramai
+];
 
 const store = (conn) => (conn.sacustom = conn.sacustom && typeof conn.sacustom === 'object' ? conn.sacustom : {})
 
@@ -130,11 +130,11 @@ const toStill = (source) => transcode(source, [
   '-f', 'webp'
 ], 'webp')
 
-function toMotion(source, { inner, fps, quality }, crop) {
+function toMotion(source, { fps, quality }, crop) {
   const vf = [
     ...(crop ? [`crop=${crop.width}:${crop.height}:${crop.x}:${crop.y}`] : []),
     `fps=${fps}`,
-    `scale=${inner}:${inner}:force_original_aspect_ratio=decrease:flags=lanczos`,
+    'scale=512:512:force_original_aspect_ratio=decrease:flags=bilinear',
     'pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000',
     'format=yuva420p'
   ].join(',')
@@ -145,7 +145,7 @@ function toMotion(source, { inner, fps, quality }, crop) {
     '-vf', vf,
     '-c:v', 'libwebp',
     '-lossless', '0',
-    '-compression_level', '4',
+    '-compression_level', '1',
     '-q:v', String(quality),
     '-loop', '0',
     '-f', 'webp'
