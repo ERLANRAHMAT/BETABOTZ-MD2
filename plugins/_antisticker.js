@@ -42,8 +42,7 @@ handler.before = function (m, { isAdmin, isBotAdmin }) {
   const detected = isStickerMessage(m)
 
   // === LOG SEMENTARA ===
-  const shouldLog = detected || Object.keys(m.message || {}).some(k => /sticker/i.test(k))
-  if (shouldLog) {
+  if (detected || m.mtype === 'messageContextInfo') {
     console.log('[antisticker:dbg]', {
       id: m.id,
       mtype: m.mtype,
@@ -57,6 +56,9 @@ handler.before = function (m, { isAdmin, isBotAdmin }) {
       sender: m.sender,
       participant: m.key?.participant,
     })
+    if (!detected) {
+      console.dir(m.message, { depth: 6 })
+    }
   }
   // ========================================================
 
